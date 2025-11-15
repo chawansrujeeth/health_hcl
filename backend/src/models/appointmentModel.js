@@ -1,7 +1,9 @@
 const { pool } = require("../config/db");
 
-const isDbClient = (value) =>
-  value && typeof value === "object" && typeof value.query === "function";
+const APPOINTMENT_STATUS = Object.freeze({
+  BOOKED: "BOOKED",
+  CANCELLED: "CANCELLED",
+});
 
 const appointmentFields = `
   id,
@@ -16,11 +18,31 @@ const appointmentFields = `
   updated_at AS "updatedAt"
 `;
 
+const baseSelectQuery = `SELECT ${appointmentFields} FROM appointments`;
+
+const isDbClient = (value) =>
+  value && typeof value === "object" && typeof value.query === "function";
+
+const getClient = (maybeClient) =>
+  isDbClient(maybeClient) ? maybeClient : pool;
+
 const resolveDbArgs = (firstArg, secondArg) => {
   if (isDbClient(firstArg) && secondArg) {
     return { client: firstArg, payload: secondArg };
   }
   return { client: pool, payload: firstArg };
+};
+
+const queryOne = async (query, params = [], maybeClient) => {
+  const client = getClient(maybeClient);
+  const { rows } = await client.query(query, params);
+  return rows[0] || null;
+};
+
+const queryMany = async (query, params = [], maybeClient) => {
+  const client = getClient(maybeClient);
+  const { rows } = await client.query(query, params);
+  return rows;
 };
 
 const createAppointment = async (maybeClient, maybePayload) => {
@@ -55,21 +77,15 @@ const createAppointment = async (maybeClient, maybePayload) => {
       startTime,
       endTime,
       diagnosis ?? null,
-      "BOOKED",
+      APPOINTMENT_STATUS.BOOKED,
     ]
   );
 
   return result.rows[0];
 };
 
-const findAppointmentById = async (appointmentId) => {
-  const result = await pool.query(
-    `SELECT ${appointmentFields} FROM appointments WHERE id = $1`,
-    [appointmentId]
-  );
-
-  return result.rows[0] || null;
-};
+const findAppointmentById = async (appointmentId, maybeClient) =>
+  queryOne(`${baseSelectQuery} WHERE id = $1`, [appointmentId], maybeClient);
 
 const findConflictingAppointment = async (
   doctorId,
@@ -77,51 +93,43 @@ const findConflictingAppointment = async (
   startTime,
   endTime,
   maybeClient
-) => {
-  const client = isDbClient(maybeClient) ? maybeClient : pool;
-  const result = await client.query(
+) =>
+  queryOne(
     `
-      SELECT ${appointmentFields}
-      FROM appointments
+      ${baseSelectQuery}
       WHERE doctor_id = $1
         AND appointment_date = $2
-        AND status = 'BOOKED'
+        AND status = $5
         AND start_time < $4
         AND end_time > $3
       LIMIT 1
     `,
-    [doctorId, appointmentDate, startTime, endTime]
+    [doctorId, appointmentDate, startTime, endTime, APPOINTMENT_STATUS.BOOKED],
+    maybeClient
   );
-
-  return result.rows[0] || null;
-};
 
 const getBookedAppointmentsForDoctorOnDate = async (
   doctorId,
-  appointmentDate
-) => {
-  const result = await pool.query(
+  appointmentDate,
+  maybeClient
+) =>
+  queryMany(
     `
-      SELECT ${appointmentFields}
-      FROM appointments
+      ${baseSelectQuery}
       WHERE doctor_id = $1
         AND appointment_date = $2
-        AND status = 'BOOKED'
+        AND status = $3
       ORDER BY start_time
     `,
-    [doctorId, appointmentDate]
+    [doctorId, appointmentDate, APPOINTMENT_STATUS.BOOKED],
+    maybeClient
   );
 
-  return result.rows;
-};
-
-const updateAppointmentSlot = async ({
-  appointmentId,
-  appointmentDate,
-  startTime,
-  endTime,
-}) => {
-  const result = await pool.query(
+const updateAppointmentSlot = async (
+  { appointmentId, appointmentDate, startTime, endTime },
+  maybeClient
+) =>
+  queryOne(
     `
       UPDATE appointments
       SET appointment_date = $2,
@@ -131,29 +139,12 @@ const updateAppointmentSlot = async ({
       WHERE id = $1
       RETURNING ${appointmentFields}
     `,
-    [appointmentId, appointmentDate, startTime, endTime]
+    [appointmentId, appointmentDate, startTime, endTime],
+    maybeClient
   );
 
-  return result.rows[0] || null;
-};
-
-const cancelAppointment = async (appointmentId) => {
-  const result = await pool.query(
-    `
-      UPDATE appointments
-      SET status = 'CANCELLED',
-          updated_at = NOW()
-      WHERE id = $1
-      RETURNING ${appointmentFields}
-    `,
-    [appointmentId]
-  );
-
-  return result.rows[0] || null;
-};
-
-const updateAppointmentStatus = async (appointmentId, status) => {
-  const result = await pool.query(
+const cancelAppointment = async (appointmentId, maybeClient) =>
+  queryOne(
     `
       UPDATE appointments
       SET status = $2,
@@ -161,41 +152,47 @@ const updateAppointmentStatus = async (appointmentId, status) => {
       WHERE id = $1
       RETURNING ${appointmentFields}
     `,
-    [appointmentId, status]
+    [appointmentId, APPOINTMENT_STATUS.CANCELLED],
+    maybeClient
   );
 
-  return result.rows[0] || null;
-};
-
-const listAppointmentsForPatient = async (patientId) => {
-  const result = await pool.query(
+const updateAppointmentStatus = async (appointmentId, status, maybeClient) =>
+  queryOne(
     `
-      SELECT ${appointmentFields}
-      FROM appointments
+      UPDATE appointments
+      SET status = $2,
+          updated_at = NOW()
+      WHERE id = $1
+      RETURNING ${appointmentFields}
+    `,
+    [appointmentId, status],
+    maybeClient
+  );
+
+const listAppointmentsForPatient = async (patientId, maybeClient) =>
+  queryMany(
+    `
+      ${baseSelectQuery}
       WHERE patient_id = $1
       ORDER BY appointment_date, start_time
     `,
-    [patientId]
+    [patientId],
+    maybeClient
   );
 
-  return result.rows;
-};
-
-const listAppointmentsForDoctor = async (doctorId) => {
-  const result = await pool.query(
+const listAppointmentsForDoctor = async (doctorId, maybeClient) =>
+  queryMany(
     `
-      SELECT ${appointmentFields}
-      FROM appointments
+      ${baseSelectQuery}
       WHERE doctor_id = $1
       ORDER BY appointment_date, start_time
     `,
-    [doctorId]
+    [doctorId],
+    maybeClient
   );
 
-  return result.rows;
-};
-
 module.exports = {
+  APPOINTMENT_STATUS,
   createAppointment,
   findAppointmentById,
   findConflictingAppointment,

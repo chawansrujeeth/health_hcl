@@ -1,6 +1,15 @@
 const { pool } = require("../config/db");
 const { generateSlots } = require("../utils/slotUtils");
 const { getBookedAppointmentsForDoctorOnDate } = require("../models/appointmentModel");
+const { findDoctorByUserId } = require("../models/doctorModel");
+const {
+  normalizeWorkingDays: normalizeWorkingDaysInput,
+  validateTime,
+  timeToMinutes,
+  ensurePositiveNumber,
+} = require("../utils/validators");
+
+const ALLOWED_SLOT_DURATIONS = [15, 20, 30];
 
 const normalizeWorkingDays = (value) => {
   if (!value) {
@@ -140,6 +149,79 @@ const getDoctorProfile = async (req, res) => {
   }
 };
 
+const updateDoctorSchedule = async (req, res) => {
+  if (!req.user || req.user.role !== "DOCTOR") {
+    return res.status(403).json({ message: "Forbidden" });
+  }
+
+  const payload = {
+    workingDays: normalizeWorkingDaysInput(req.body.workingDays),
+    availableStartTime: validateTime(
+      req.body.availableStartTime,
+      "availableStartTime"
+    ),
+    availableEndTime: validateTime(
+      req.body.availableEndTime,
+      "availableEndTime"
+    ),
+    slotDurationMinutes: ensurePositiveNumber(
+      req.body.slotDurationMinutes,
+      "slotDurationMinutes"
+    ),
+  };
+
+  if (
+    timeToMinutes(payload.availableEndTime) <=
+    timeToMinutes(payload.availableStartTime)
+  ) {
+    return res
+      .status(400)
+      .json({ message: "availableEndTime must be after availableStartTime" });
+  }
+
+  if (!ALLOWED_SLOT_DURATIONS.includes(payload.slotDurationMinutes)) {
+    return res.status(400).json({
+      message: `slotDurationMinutes must be one of: ${ALLOWED_SLOT_DURATIONS.join(
+        ", "
+      )}`,
+    });
+  }
+
+  try {
+    const result = await pool.query(
+      `
+        UPDATE doctors
+        SET
+          working_days = $1,
+          available_start_time = $2,
+          available_end_time = $3,
+          slot_duration_minutes = $4
+        WHERE user_id = $5
+        RETURNING id
+      `,
+      [
+        payload.workingDays,
+        payload.availableStartTime,
+        payload.availableEndTime,
+        payload.slotDurationMinutes,
+        req.user.userId,
+      ]
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({ message: "Doctor not found" });
+    }
+
+    const doctor = await findDoctorByUserId(req.user.userId);
+    return res.status(200).json({ doctor });
+  } catch (error) {
+    console.error("Failed to update doctor schedule", error);
+    return res
+      .status(500)
+      .json({ message: "Failed to update doctor schedule" });
+  }
+};
+
 const getDoctorFreeSlots = async (req, res) => {
   const { id } = req.params;
   const { date } = req.query;
@@ -221,5 +303,6 @@ module.exports = {
   getAllDoctors,
   getDoctorById,
   getDoctorProfile,
+  updateDoctorSchedule,
   getDoctorFreeSlots,
 };

@@ -1,5 +1,10 @@
 INSERT INTO users (full_name, email, phone_number, password_hash, role)
 VALUES
+    ('Clinic Admin', 'admin123@gmail.com', '0000000000', '$2b$10$PG7tvpSQB99FpbYB5hhXDOa8Fh./eOPrZFbilEI8KQHyG.LK9RxXS', 'ADMIN')
+ON CONFLICT (email) DO NOTHING;
+
+INSERT INTO users (full_name, email, phone_number, password_hash, role)
+VALUES
     ('Test Patient', 'patient@example.com', '9999999999', 'hashed-password', 'PATIENT'),
     ('Dr. Test Doctor', 'doctor@example.com', '8888888888', 'hashed-password', 'DOCTOR');
 
