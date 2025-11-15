@@ -1,0 +1,9 @@
+node_modules
+npm-debug.log
+yarn.lock
+.git
+.env
+Dockerfile
+docker-compose.yml
+logs
+.DS_Store

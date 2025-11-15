@@ -1,0 +1,66 @@
+version: "3.9"
+
+services:
+  backend:
+    build:
+      context: ./backend
+    env_file:
+      - ./backend/.env
+    environment:
+      PORT: 4000
+      DATABASE_URL: postgres://clinic_user:clinic_password@db:5432/clinic_db
+    ports:
+      - "4000:4000"
+    depends_on:
+      - db
+    networks:
+      - clinic-net
+
+  frontend:
+    build:
+      context: ./frontend
+    environment:
+      REACT_APP_API_BASE_URL: http://backend:4000
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - clinic-net
+
+  db:
+    # Connection string for backend: postgres://clinic_user:clinic_password@db:5432/clinic_db
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: clinic_db
+      POSTGRES_USER: clinic_user
+      POSTGRES_PASSWORD: clinic_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-d", "clinic_db", "-U", "clinic_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - clinic-net
+
+  pgadmin:
+    image: dpage/pgadmin4
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: admin123
+    ports:
+      - "5050:80"
+    depends_on:
+      - db
+    networks:
+      - clinic-net
+
+volumes:
+  postgres_data:
+
+networks:
+  clinic-net:
